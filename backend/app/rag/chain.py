@@ -124,13 +124,6 @@ async def stream_answer(req: ChatRequest):
         entry.answer = "".join(parts)
         entry.latency_ms = int((time.perf_counter() - started) * 1000)
         log_id = await asyncio.to_thread(_save, entry)
-        yield {
-            "type": "done",
-            "log_id": log_id,
-            "latency_ms": entry.latency_ms,
-            "prompt_tokens": entry.prompt_tokens,
-            "completion_tokens": entry.completion_tokens,
-        }
 
     except (asyncio.CancelledError, GeneratorExit):
         # Browser hit "stop" or went away. Still worth recording.
@@ -148,3 +141,14 @@ async def stream_answer(req: ChatRequest):
         entry.latency_ms = int((time.perf_counter() - started) * 1000)
         log_id = await asyncio.to_thread(_save, entry)
         yield {"type": "error", "message": str(exc)[:300], "log_id": log_id}
+        return
+
+    # Outside the try: a disconnect from here on must not turn a finished
+    # answer into a "cancelled" one.
+    yield {
+        "type": "done",
+        "log_id": log_id,
+        "latency_ms": entry.latency_ms,
+        "prompt_tokens": entry.prompt_tokens,
+        "completion_tokens": entry.completion_tokens,
+    }

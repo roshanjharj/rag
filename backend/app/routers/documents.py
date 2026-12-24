@@ -23,38 +23,49 @@ def list_documents(db: Session = Depends(get_db)):
     return DocumentList(items=docs, active_collection=active, stale_count=stale)
 
 
+async def _save_upload(f: UploadFile, name: str, target: Path) -> int:
+    settings = get_settings()
+    limit = settings.max_upload_mb * 1024 * 1024
+    size = 0
+    with target.open("wb") as out:
+        while chunk := await f.read(1024 * 1024):
+            size += len(chunk)
+            if size > limit:
+                raise HTTPException(413, f"{name} is bigger than {settings.max_upload_mb} MB")
+            out.write(chunk)
+    return size
+
+
 @router.post("", response_model=list[DocumentOut], status_code=201)
 async def upload(files: list[UploadFile], tasks: BackgroundTasks, db: Session = Depends(get_db)):
-    settings = get_settings()
-    upload_dir = Path(settings.upload_dir)
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    limit = settings.max_upload_mb * 1024 * 1024
-
-    created = []
-    for f in files:
-        name = Path(f.filename or "upload").name
-        ext = Path(name).suffix.lower()
-        if ext not in SUPPORTED:
+    names = [Path(f.filename or "upload").name for f in files]
+    for name in names:
+        if Path(name).suffix.lower() not in SUPPORTED:
             raise HTTPException(415, f"{name}: only {', '.join(sorted(SUPPORTED))} files are supported")
 
-        target = upload_dir / f"{uuid.uuid4().hex}{ext}"
-        size = 0
-        with target.open("wb") as out:
-            while chunk := await f.read(1024 * 1024):
-                size += len(chunk)
-                if size > limit:
-                    out.close()
-                    target.unlink(missing_ok=True)
-                    raise HTTPException(413, f"{name} is bigger than {settings.max_upload_mb} MB")
-                out.write(chunk)
+    upload_dir = Path(get_settings().upload_dir)
+    upload_dir.mkdir(parents=True, exist_ok=True)
 
-        doc = Document(filename=name, stored_path=str(target), size_bytes=size)
-        db.add(doc)
+    # All or nothing: background tasks don't run when the request fails, so a
+    # half-accepted batch would leave documents stuck in "processing".
+    paths: list[Path] = []
+    docs: list[Document] = []
+    try:
+        for f, name in zip(files, names, strict=True):
+            target = upload_dir / f"{uuid.uuid4().hex}{Path(name).suffix.lower()}"
+            paths.append(target)
+            size = await _save_upload(f, name, target)
+            docs.append(Document(filename=name, stored_path=str(target), size_bytes=size))
+        db.add_all(docs)
         db.commit()
-        created.append(doc)
-        tasks.add_task(index_document, doc.id)
+    except Exception:
+        for path in paths:
+            path.unlink(missing_ok=True)
+        raise
 
-    return created
+    for doc in docs:
+        tasks.add_task(index_document, doc.id)
+    return docs
 
 
 @router.delete("/{doc_id}", status_code=204)

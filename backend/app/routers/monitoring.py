@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import Integer, case, cast, func
@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api/monitoring", tags=["monitoring"])
 
 @router.get("/summary")
 def summary(days: int = Query(7, ge=1, le=90), db: Session = Depends(get_db)):
-    since = datetime.now(timezone.utc) - timedelta(days=days)
+    since = datetime.now(UTC) - timedelta(days=days)
     q = db.query(QueryLog).filter(QueryLog.created_at >= since)
 
     is_error = cast(QueryLog.status == "error", Integer)

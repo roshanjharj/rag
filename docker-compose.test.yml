@@ -1,0 +1,26 @@
+# docker compose -f docker-compose.test.yml run --rm --build tests
+name: kestrel-test
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: kestrel
+      POSTGRES_PASSWORD: kestrel
+      POSTGRES_DB: kestrel_test
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kestrel -d kestrel_test"]
+      interval: 2s
+      retries: 15
+
+  tests:
+    build:
+      context: ./backend
+      target: test
+    environment:
+      TEST_DATABASE_URL: postgresql+psycopg://kestrel:kestrel@postgres:5432/kestrel_test
+    depends_on:
+      postgres:
+        condition: service_healthy

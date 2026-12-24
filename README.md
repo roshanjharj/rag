@@ -1,5 +1,7 @@
 # Kestrel
 
+[![CI](https://github.com/roshanjharj/rag/actions/workflows/ci.yml/badge.svg)](https://github.com/roshanjharj/rag/actions/workflows/ci.yml)
+
 A self-hosted "chat with your documents" app. You upload PDFs, Word files or text, it splits and indexes them, and you can ask questions and get answers with the sources they came from.
 
 The part I cared most about is that the AI side isn't hard-coded. You can switch the model, the embedding model and the retrieval settings from the UI, and there's a monitoring page that shows every question, how long it took, how many tokens it used and whether it failed.
@@ -62,14 +64,11 @@ docker compose exec ollama ollama pull nomic-embed-text
 
 Then choose Ollama for both chat and embeddings in the settings page. It's slow on CPU, but it works fully offline.
 
-## How a question is answered
+## Documentation
 
-1. The question is embedded and the top *k* chunks are fetched from Chroma (`top_k` is set in the UI).
-2. The chunks go into the system prompt under a "Context:" heading, along with the last few chat turns.
-3. The answer is streamed back to the browser over server-sent events, token by token.
-4. When it finishes (or fails, or the user hits stop), a row is written to `query_logs` with latency, retrieval time, token counts and the sources used. The monitoring page is built from that table.
-
-The thumbs up/down buttons under an answer update the same row, which is how the "Helpful" number on the dashboard is calculated.
+- [How it works](docs/how-it-works.md): what happens when you upload a file or ask a question
+- [Database](docs/database.md): the tables, and how to change them safely
+- [Testing and CI](docs/testing.md): how to run the tests and what they cover
 
 ## Project layout
 
@@ -78,6 +77,7 @@ backend/
   app/
     main.py            app setup, health check
     models.py          SQLAlchemy tables
+    migrate.py         runs Alembic migrations on startup
     schemas.py         request/response models
     crypto.py          encrypting provider keys
     rag/
@@ -87,11 +87,15 @@ backend/
       chain.py         retrieval + streaming answer + logging
       demo.py          the offline demo provider
     routers/           chat, documents, settings, monitoring
+  migrations/          Alembic revisions
+  tests/
 frontend/
   src/
     api.ts             API client and the SSE reader
     pages/             Chat, Documents, Settings, Monitoring
+docs/
 docker-compose.yml
+docker-compose.test.yml
 ```
 
 ## Developing without Docker
@@ -117,6 +121,14 @@ npm run dev        # http://localhost:5173, proxies /api to :8000
 
 FastAPI's interactive API docs are at http://localhost:8000/docs.
 
+## Tests
+
+```bash
+docker compose -f docker-compose.test.yml run --rm --build tests
+```
+
+This needs only Docker and doesn't call any paid API. More in [Testing and CI](docs/testing.md).
+
 ## API
 
 | Method | Path | |
@@ -135,7 +147,6 @@ FastAPI's interactive API docs are at http://localhost:8000/docs.
 ## Known limitations / next steps
 
 - **No login.** It's meant for a single user or a trusted network. Before putting it on the internet I'd add auth, at minimum on the settings endpoints, since they hold API keys.
-- Tables are created on startup with `create_all`. That's fine for now, but schema changes would need Alembic migrations.
-- Indexing runs in FastAPI background tasks. For large batches of files a proper queue (Celery, RQ, arq) would be better.
+- Indexing runs in FastAPI background tasks. For large batches of files a proper queue (Celery, RQ, arq) would be better. If the backend restarts while a file is being indexed, that file stays on "processing" and has to be deleted and uploaded again.
 - Scanned PDFs have no text layer, so they fail to index. OCR isn't included.
 - No cost tracking yet, only token counts. Prices change too often to hard-code.
